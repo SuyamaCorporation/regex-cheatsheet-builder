@@ -1,0 +1,327 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>正規表現 メニュー組立</title>
+<script src="https://cdn.tailwindcss.com"></script>
+<style>
+  body { font-family: system-ui, -apple-system, "Hiragino Kaku Gothic ProN", "Yu Gothic", sans-serif; }
+  .mono { font-family: ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace; }
+  mark { background: #fde68a; padding: 0 2px; border-radius: 2px; }
+  textarea, pre { font-family: ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace; }
+</style>
+</head>
+<body class="bg-gray-50 min-h-screen text-gray-900">
+<header class="bg-emerald-800 text-white p-4 shadow">
+  <h1 class="text-2xl font-bold">正規表現 メニュー組立</h1>
+  <p class="text-sm opacity-90">学習補助・正規表現の動作はブラウザの ECMAScript 実装に依存します</p>
+</header>
+
+<main class="max-w-6xl mx-auto p-4 grid lg:grid-cols-2 gap-4">
+
+  <!-- Left: Pattern selection -->
+  <section class="bg-white rounded-lg shadow p-4 space-y-3">
+    <h2 class="text-lg font-bold">1. パターン選択 <span class="text-xs text-gray-500">(複数選択可)</span></h2>
+    <div class="flex gap-2 items-center">
+      <label for="combine-mode" class="text-sm font-medium">結合モード</label>
+      <select id="combine-mode" class="border rounded p-1 text-sm">
+        <option value="concat">結合 (連結)</option>
+        <option value="or">OR ( | )</option>
+      </select>
+      <button id="clear-sel" class="ml-auto text-xs text-red-700 underline">選択クリア</button>
+    </div>
+    <div id="pattern-list" class="grid sm:grid-cols-2 gap-1 max-h-96 overflow-y-auto border rounded p-2 bg-gray-50"></div>
+  </section>
+
+  <!-- Right: Flags + Result -->
+  <section class="space-y-4">
+    <div class="bg-white rounded-lg shadow p-4 space-y-2">
+      <h2 class="text-lg font-bold">2. フラグ</h2>
+      <div class="flex gap-3 flex-wrap text-sm">
+        <label class="inline-flex items-center gap-1"><input type="checkbox" class="flag" data-flag="g" checked> g (global)</label>
+        <label class="inline-flex items-center gap-1"><input type="checkbox" class="flag" data-flag="i"> i (ignore case)</label>
+        <label class="inline-flex items-center gap-1"><input type="checkbox" class="flag" data-flag="m"> m (multiline)</label>
+        <label class="inline-flex items-center gap-1"><input type="checkbox" class="flag" data-flag="u"> u (unicode)</label>
+        <label class="inline-flex items-center gap-1"><input type="checkbox" class="flag" data-flag="s"> s (dotAll)</label>
+      </div>
+    </div>
+
+    <div class="bg-white rounded-lg shadow p-4 space-y-2">
+      <h2 class="text-lg font-bold">3. 完成した正規表現</h2>
+      <pre id="result" class="bg-gray-100 p-2 rounded text-sm break-all whitespace-pre-wrap min-h-[2rem]">(パターン未選択)</pre>
+      <div class="flex flex-wrap gap-2">
+        <button id="btn-copy" class="bg-emerald-700 text-white px-3 py-1 rounded text-sm hover:bg-emerald-800">コピー</button>
+        <button id="btn-save" class="bg-blue-700 text-white px-3 py-1 rounded text-sm hover:bg-blue-800">最近に保存</button>
+        <button id="btn-md" class="bg-gray-700 text-white px-3 py-1 rounded text-sm hover:bg-gray-800">Markdown 出力</button>
+      </div>
+      <p id="status" class="text-xs text-gray-600" role="status" aria-live="polite"></p>
+    </div>
+
+    <div class="bg-white rounded-lg shadow p-4 space-y-2">
+      <h2 class="text-lg font-bold">4. テスト入力</h2>
+      <label for="test-input" class="block text-sm">テスト対象テキスト</label>
+      <textarea id="test-input" rows="6" class="w-full border rounded p-2 text-sm" placeholder="ここにテキストを入力するとマッチ箇所がハイライトされます"></textarea>
+      <p class="text-sm">マッチ数: <strong id="match-count" class="mono">0</strong></p>
+      <div>
+        <p class="text-sm font-medium mb-1">ハイライト結果</p>
+        <div id="highlight" class="border rounded p-2 bg-gray-50 text-sm whitespace-pre-wrap break-words min-h-[3rem]"></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- Markdown output -->
+  <section class="lg:col-span-2 bg-white rounded-lg shadow p-4 space-y-2">
+    <h2 class="text-lg font-bold">Markdown 出力</h2>
+    <textarea id="md-out" rows="8" readonly class="w-full border rounded p-2 text-sm bg-gray-50"></textarea>
+  </section>
+
+  <!-- Recent -->
+  <section class="lg:col-span-2 bg-white rounded-lg shadow p-4 space-y-2">
+    <div class="flex justify-between items-center">
+      <h2 class="text-lg font-bold">最近の組立 (最大 20 件)</h2>
+      <button id="clear-recent" class="text-xs text-red-700 underline">履歴クリア</button>
+    </div>
+    <ul id="recent-list" class="space-y-1 text-sm"></ul>
+  </section>
+
+  <footer class="lg:col-span-2 text-xs text-gray-500 text-center pt-4">
+    学習補助・正規表現の動作はブラウザの ECMAScript 実装に依存します
+  </footer>
+</main>
+
+<script>
+(function(){
+  'use strict';
+  const LS_KEY = 'regex-cheatsheet-builder:recent';
+  const MAX_RECENT = 20;
+
+  // 30 patterns
+  const PATTERNS = [
+    { id: 'email', name: 'メールアドレス', regex: "[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}", sample: 'taro@example.com' },
+    { id: 'date-ymd', name: '日付 YYYY-MM-DD', regex: "\\d{4}-\\d{2}-\\d{2}", sample: '2026-06-12' },
+    { id: 'date-slash', name: '日付 YYYY/MM/DD', regex: "\\d{4}/\\d{2}/\\d{2}", sample: '2026/06/12' },
+    { id: 'time-hm', name: '時刻 HH:MM', regex: "([01]\\d|2[0-3]):[0-5]\\d", sample: '14:30' },
+    { id: 'url', name: 'URL (http/https)', regex: "https?://[^\\s'\"<>]+", sample: 'https://example.com/path' },
+    { id: 'tel-jp', name: '電話番号 (日本)', regex: "0\\d{1,4}-\\d{1,4}-\\d{4}", sample: '03-1234-5678' },
+    { id: 'mobile-jp', name: '携帯番号 (日本)', regex: "0[789]0-\\d{4}-\\d{4}", sample: '090-1234-5678' },
+    { id: 'zip-jp', name: '郵便番号 (日本)', regex: "\\d{3}-\\d{4}", sample: '100-0001' },
+    { id: 'alnum', name: '半角英数字のみ', regex: "[A-Za-z0-9]+", sample: 'abc123' },
+    { id: 'alpha', name: '半角英字のみ', regex: "[A-Za-z]+", sample: 'Hello' },
+    { id: 'digits', name: '半角数字のみ', regex: "\\d+", sample: '12345' },
+    { id: 'hiragana', name: '全角ひらがな', regex: "[\\u3041-\\u3096ー]+", sample: 'ひらがな' },
+    { id: 'katakana', name: '全角カタカナ', regex: "[\\u30A1-\\u30FAー]+", sample: 'カタカナ' },
+    { id: 'kanji', name: '漢字 (CJK)', regex: "[\\u4E00-\\u9FFF]+", sample: '漢字' },
+    { id: 'zenkaku-alnum', name: '全角英数', regex: "[\\uFF10-\\uFF19\\uFF21-\\uFF3A\\uFF41-\\uFF5A]+", sample: 'ＡＢＣ１２３' },
+    { id: 'int', name: '整数 (符号付)', regex: "-?\\d+", sample: '-123' },
+    { id: 'float', name: '小数', regex: "-?\\d+\\.\\d+", sample: '3.14' },
+    { id: 'sci', name: '指数表記', regex: "-?\\d+(?:\\.\\d+)?[eE][+-]?\\d+", sample: '1.5e-3' },
+    { id: 'ipv4', name: 'IPv4 アドレス', regex: "(?:\\d{1,3}\\.){3}\\d{1,3}", sample: '192.168.1.1' },
+    { id: 'hex', name: '16 進数 (0x 任意)', regex: "(?:0x)?[0-9A-Fa-f]+", sample: '0x1A2B' },
+    { id: 'hex-color', name: 'カラーコード #RRGGBB', regex: "#[0-9A-Fa-f]{6}", sample: '#FF6699' },
+    { id: 'html-tag', name: 'HTML タグ', regex: "<\\/?[a-zA-Z][a-zA-Z0-9-]*(?:\\s[^>]*)?>", sample: '<div class="x">' },
+    { id: 'comment-line', name: '行コメント //...', regex: "//.*$", sample: '// 行コメント' },
+    { id: 'comment-block', name: 'ブロックコメント /* */', regex: "/\\*[\\s\\S]*?\\*/", sample: '/* block */' },
+    { id: 'blank-line', name: '空白行', regex: "^\\s*$", sample: '' },
+    { id: 'trailing-ws', name: '行末空白', regex: "[ \\t]+$", sample: '行末スペース   ' },
+    { id: 'uuid', name: 'UUID v4', regex: "[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-4[0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}", sample: '550e8400-e29b-41d4-a716-446655440000' },
+    { id: 'creditcard-mask', name: 'カード番号風 (4-4-4-4)', regex: "\\d{4}-\\d{4}-\\d{4}-\\d{4}", sample: '1234-5678-9012-3456' },
+    { id: 'word-jp-num', name: '番地表記 N-N-N', regex: "\\d+-\\d+-\\d+", sample: '1-2-3' },
+    { id: 'hashtag', name: 'ハッシュタグ #word', regex: "#[A-Za-z0-9_\\u3041-\\u3096\\u30A1-\\u30FA\\u4E00-\\u9FFF]+", sample: '#regex' }
+  ];
+
+  // ====== Render pattern checkboxes ======
+  const listEl = document.getElementById('pattern-list');
+  listEl.innerHTML = PATTERNS.map(p => `
+    <label class="flex items-center gap-2 p-1 hover:bg-white rounded cursor-pointer text-sm">
+      <input type="checkbox" class="pat" data-id="${p.id}">
+      <span>${p.name}</span>
+    </label>
+  `).join('');
+
+  // ====== Build result ======
+  function buildRegexStr(){
+    const selected = Array.from(document.querySelectorAll('.pat:checked')).map(cb => {
+      return PATTERNS.find(p => p.id === cb.dataset.id);
+    }).filter(Boolean);
+    if(selected.length === 0) return { regex: '', selected: [] };
+    const mode = document.getElementById('combine-mode').value;
+    const parts = selected.map(p => `(?:${p.regex})`);
+    const regex = mode === 'or' ? parts.join('|') : parts.join('');
+    return { regex, selected };
+  }
+
+  function getFlags(){
+    return Array.from(document.querySelectorAll('.flag:checked')).map(cb => cb.dataset.flag).join('');
+  }
+
+  function escapeHtml(s){ return String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }
+
+  function renderResult(){
+    const { regex, selected } = buildRegexStr();
+    const flags = getFlags();
+    const resultEl = document.getElementById('result');
+    if(!regex){
+      resultEl.textContent = '(パターン未選択)';
+      runTest('', '');
+      return;
+    }
+    const literal = `/${regex}/${flags}`;
+    resultEl.textContent = literal;
+    runTest(regex, flags);
+  }
+
+  function runTest(regex, flags){
+    const input = document.getElementById('test-input').value;
+    const hl = document.getElementById('highlight');
+    const cnt = document.getElementById('match-count');
+    if(!regex){
+      hl.innerHTML = escapeHtml(input);
+      cnt.textContent = '0';
+      return;
+    }
+    try {
+      // Ensure 'g' for finding all matches in highlight
+      const flagsForHL = flags.includes('g') ? flags : flags + 'g';
+      const re = new RegExp(regex, flagsForHL);
+      let matches = 0;
+      let out = '';
+      let lastIdx = 0;
+      let m;
+      // Guard against zero-width infinite loops
+      let safety = 0;
+      while((m = re.exec(input)) !== null){
+        safety++;
+        if(safety > 10000) break;
+        const start = m.index, end = m.index + m[0].length;
+        out += escapeHtml(input.slice(lastIdx, start)) + '<mark>' + escapeHtml(m[0]) + '</mark>';
+        lastIdx = end;
+        matches++;
+        if(m[0].length === 0) re.lastIndex++;
+      }
+      out += escapeHtml(input.slice(lastIdx));
+      hl.innerHTML = out;
+      cnt.textContent = String(matches);
+    } catch(err){
+      hl.innerHTML = '<span class="text-red-700">正規表現エラー: ' + escapeHtml(err.message) + '</span>';
+      cnt.textContent = '0';
+    }
+  }
+
+  // ====== Events ======
+  document.querySelectorAll('.pat').forEach(cb => cb.addEventListener('change', renderResult));
+  document.querySelectorAll('.flag').forEach(cb => cb.addEventListener('change', renderResult));
+  document.getElementById('combine-mode').addEventListener('change', renderResult);
+  document.getElementById('test-input').addEventListener('input', renderResult);
+
+  document.getElementById('clear-sel').addEventListener('click', () => {
+    document.querySelectorAll('.pat:checked').forEach(cb => cb.checked = false);
+    renderResult();
+  });
+
+  function setStatus(msg){
+    const el = document.getElementById('status');
+    el.textContent = msg;
+    setTimeout(() => { if(el.textContent === msg) el.textContent = ''; }, 3000);
+  }
+
+  document.getElementById('btn-copy').addEventListener('click', () => {
+    const { regex } = buildRegexStr();
+    if(!regex){ setStatus('パターン未選択'); return; }
+    const literal = `/${regex}/${getFlags()}`;
+    navigator.clipboard.writeText(literal).then(() => setStatus('コピーしました')).catch(() => setStatus('コピー失敗'));
+  });
+
+  document.getElementById('btn-save').addEventListener('click', () => {
+    const { regex, selected } = buildRegexStr();
+    if(!regex){ setStatus('パターン未選択'); return; }
+    const entry = {
+      regex,
+      flags: getFlags(),
+      patternIds: selected.map(p => p.id),
+      patternNames: selected.map(p => p.name),
+      mode: document.getElementById('combine-mode').value,
+      ts: new Date().toISOString()
+    };
+    const arr = loadRecent();
+    arr.unshift(entry);
+    saveRecent(arr.slice(0, MAX_RECENT));
+    renderRecent();
+    setStatus('履歴に保存しました');
+  });
+
+  document.getElementById('btn-md').addEventListener('click', () => {
+    const { regex, selected } = buildRegexStr();
+    const flags = getFlags();
+    const out = document.getElementById('md-out');
+    if(!regex){ out.value = ''; setStatus('パターン未選択'); return; }
+    const lines = [];
+    lines.push('# 正規表現 組立結果');
+    lines.push('');
+    lines.push('## 完成形');
+    lines.push('');
+    lines.push('```');
+    lines.push(`/${regex}/${flags}`);
+    lines.push('```');
+    lines.push('');
+    lines.push('## 含まれるパターン');
+    lines.push('');
+    lines.push('| パターン名 | 正規表現 | 例 |');
+    lines.push('|---|---|---|');
+    selected.forEach(p => {
+      lines.push(`| ${p.name} | \`${p.regex}\` | \`${p.sample}\` |`);
+    });
+    lines.push('');
+    lines.push(`生成日時: ${new Date().toISOString().slice(0,16).replace('T',' ')}`);
+    out.value = lines.join('\n');
+    setStatus('Markdown を生成しました');
+  });
+
+  // ====== Recent ======
+  function loadRecent(){ try { return JSON.parse(localStorage.getItem(LS_KEY) || '[]'); } catch(e){ return []; } }
+  function saveRecent(arr){ localStorage.setItem(LS_KEY, JSON.stringify(arr)); }
+
+  function renderRecent(){
+    const arr = loadRecent();
+    const ul = document.getElementById('recent-list');
+    if(arr.length === 0){ ul.innerHTML = '<li class="text-gray-500">履歴なし</li>'; return; }
+    ul.innerHTML = arr.map((e, i) => {
+      const names = e.patternNames.join(', ');
+      const lit = `/${e.regex}/${e.flags}`;
+      return `<li class="flex items-start gap-2 border-b pb-1">
+        <button class="text-blue-700 underline text-xs flex-shrink-0" data-idx="${i}">復元</button>
+        <div class="flex-1 min-w-0">
+          <p class="mono text-xs break-all">${escapeHtml(lit)}</p>
+          <p class="text-xs text-gray-600">${escapeHtml(names)} (${e.mode}) — ${e.ts.slice(0,16).replace('T',' ')}</p>
+        </div>
+      </li>`;
+    }).join('');
+    ul.querySelectorAll('button[data-idx]').forEach(btn => {
+      btn.addEventListener('click', () => restore(+btn.dataset.idx));
+    });
+  }
+
+  function restore(idx){
+    const arr = loadRecent();
+    const e = arr[idx];
+    if(!e) return;
+    document.querySelectorAll('.pat').forEach(cb => { cb.checked = e.patternIds.includes(cb.dataset.id); });
+    document.querySelectorAll('.flag').forEach(cb => { cb.checked = e.flags.includes(cb.dataset.flag); });
+    document.getElementById('combine-mode').value = e.mode;
+    renderResult();
+    setStatus('履歴を復元しました');
+  }
+
+  document.getElementById('clear-recent').addEventListener('click', () => {
+    if(confirm('履歴を全て削除しますか？')){
+      localStorage.removeItem(LS_KEY);
+      renderRecent();
+    }
+  });
+
+  renderResult();
+  renderRecent();
+})();
+</script>
+</body>
+</html>
